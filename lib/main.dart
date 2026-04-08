@@ -2,31 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'screens/interest_calculator_screen.dart';
 
-void main() {
-  // Ensure Flutter binding is initialized
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Set preferred orientations for Android
-  SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-  ]);
-
-  // Set system UI overlay style for Android
-  SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
+  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.dark,
     systemNavigationBarColor: Colors.white,
     systemNavigationBarIconBrightness: Brightness.dark,
   ));
 
-  runApp(InterestCalculatorApp());
+  runApp(const InterestCalculatorApp());
 }
 
 class InterestCalculatorApp extends StatelessWidget {
+  const InterestCalculatorApp({super.key});
+
   @override
   Widget build(BuildContext context) {
-    // Create a seed color for a cohesive color scheme
     final seedColor = Colors.teal;
 
     return MaterialApp(
@@ -37,8 +30,6 @@ class InterestCalculatorApp extends StatelessWidget {
           brightness: Brightness.light,
         ),
         useMaterial3: true,
-        
-        // Android-specific input decoration
         inputDecorationTheme: InputDecorationTheme(
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
@@ -56,8 +47,6 @@ class InterestCalculatorApp extends StatelessWidget {
           fillColor: Colors.white,
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         ),
-
-        // Android-specific button styles
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
             shape: RoundedRectangleBorder(
@@ -67,8 +56,6 @@ class InterestCalculatorApp extends StatelessWidget {
             elevation: 2,
           ),
         ),
-
-        // Android-specific card theme
         cardTheme: CardThemeData(
           elevation: 4,
           shape: RoundedRectangleBorder(
@@ -76,8 +63,6 @@ class InterestCalculatorApp extends StatelessWidget {
           ),
           shadowColor: Colors.black26,
         ),
-
-        // Android-specific app bar theme
         appBarTheme: AppBarTheme(
           elevation: 0,
           centerTitle: true,
@@ -86,7 +71,15 @@ class InterestCalculatorApp extends StatelessWidget {
           surfaceTintColor: Colors.transparent,
         ),
       ),
-      home: InterestCalculatorScreen(),
+      darkTheme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: seedColor,
+          brightness: Brightness.dark,
+        ),
+        useMaterial3: true,
+      ),
+      themeMode: ThemeMode.system,
+      home: const InterestCalculatorScreen(),
       debugShowCheckedModeBanner: false,
     );
   }

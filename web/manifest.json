@@ -1,11 +1,11 @@
 {
-    "name": "interest_calculator",
-    "short_name": "interest_calculator",
+    "name": "Interest Calculator",
+    "short_name": "Interest Calc",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Calculate scheduled investment interest payouts.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

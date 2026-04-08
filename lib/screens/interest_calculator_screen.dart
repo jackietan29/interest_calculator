@@ -1,396 +1,715 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../models/interest_calculation.dart';
+import '../services/interest_calculator_service.dart';
+
 class InterestCalculatorScreen extends StatefulWidget {
+  const InterestCalculatorScreen({super.key});
+
   @override
-  _InterestCalculatorScreenState createState() => _InterestCalculatorScreenState();
+  State<InterestCalculatorScreen> createState() =>
+      _InterestCalculatorScreenState();
 }
 
 class _InterestCalculatorScreenState extends State<InterestCalculatorScreen> {
   final _formKey = GlobalKey<FormState>();
-  
+  final _amountController = TextEditingController();
+  final _yearsController = TextEditingController();
+  final _interestRateController = TextEditingController();
+  final _interestOutValueController = TextEditingController();
+  final _service = const InterestCalculatorService();
+  final _myrFormat = NumberFormat.currency(
+    locale: 'en_MY',
+    symbol: 'MYR ',
+    decimalDigits: 2,
+  );
+
   DateTime? _placedDate;
-  double? _amount;
-  int? _years;
-  double? _interestRate;
-  String _interestOutPeriod = 'months';
-  int? _interestOutValue;
+  InterestOutPeriod _interestOutPeriod = InterestOutPeriod.months;
+  InterestCalculationResult? _calculationResult;
 
-  List<Map<String, dynamic>> _interestBreakdown = [];
-  double _totalInterestAmount = 0.0;
-  final TextEditingController _amountController = TextEditingController();
-  final _myrFormat = NumberFormat.currency(locale: 'en_MY', symbol: 'MYR ', decimalDigits: 2);
+  List<InterestPayout> get _interestBreakdown =>
+      _calculationResult?.payouts ?? const [];
 
-  @override
-  void initState() {
-    super.initState();
-    _amountController.addListener(_formatAmountInput);
-  }
+  double get _totalInterestAmount => _calculationResult?.totalInterest ?? 0;
 
   @override
   void dispose() {
     _amountController.dispose();
+    _yearsController.dispose();
+    _interestRateController.dispose();
+    _interestOutValueController.dispose();
     super.dispose();
   }
 
-  void _formatAmountInput() {
-    String text = _amountController.text.replaceAll(',', '');
-    if (text.isEmpty) return;
-    double? value = double.tryParse(text);
-    if (value == null) return;
-    String newText = NumberFormat('#,##0', 'en_MY').format(value);
-    if (_amountController.text != newText) {
-      _amountController.value = TextEditingValue(
-        text: newText,
-        selection: TextSelection.collapsed(offset: newText.length),
-      );
+  String _normalizeNumber(String value) => value.replaceAll(',', '').trim();
+
+  String? _validatePositiveAmount(String? value) {
+    final normalized = _normalizeNumber(value ?? '');
+    final parsed = double.tryParse(normalized);
+
+    if (normalized.isEmpty) {
+      return 'Please enter an amount';
     }
+    if (parsed == null) {
+      return 'Please enter a valid amount';
+    }
+    if (parsed <= 0) {
+      return 'Amount must be greater than 0';
+    }
+
+    return null;
   }
 
-  void _selectDate(BuildContext context) async {
-    final DateTime? picked = await showDatePicker(
+  String? _validatePositiveInt(String? value, String emptyMessage) {
+    final normalized = _normalizeNumber(value ?? '');
+    final parsed = int.tryParse(normalized);
+
+    if (normalized.isEmpty) {
+      return emptyMessage;
+    }
+    if (parsed == null) {
+      return 'Please enter a whole number';
+    }
+    if (parsed <= 0) {
+      return 'Value must be greater than 0';
+    }
+
+    return null;
+  }
+
+  String? _validatePositiveRate(String? value) {
+    final normalized = _normalizeNumber(value ?? '');
+    final parsed = double.tryParse(normalized);
+
+    if (normalized.isEmpty) {
+      return 'Please enter interest rate';
+    }
+    if (parsed == null) {
+      return 'Please enter a valid interest rate';
+    }
+    if (parsed <= 0) {
+      return 'Interest rate must be greater than 0';
+    }
+
+    return null;
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _selectDate(FormFieldState<DateTime> field) async {
+    final picked = await showDatePicker(
       context: context,
-      initialDate: DateTime.now(),
+      initialDate: _placedDate ?? DateTime.now(),
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (picked != null && picked != _placedDate) {
-      setState(() {
-        _placedDate = picked;
-      });
+
+    if (picked == null) {
+      return;
     }
+
+    setState(() {
+      _placedDate = picked;
+    });
+    field.didChange(picked);
+  }
+
+  void _resetForm() {
+    _formKey.currentState?.reset();
+    _amountController.clear();
+    _yearsController.clear();
+    _interestRateController.clear();
+    _interestOutValueController.clear();
+
+    setState(() {
+      _placedDate = null;
+      _interestOutPeriod = InterestOutPeriod.months;
+      _calculationResult = null;
+    });
   }
 
   void _calculateInterest() {
-    if (_formKey.currentState!.validate()) {
-      _formKey.currentState!.save();
-      if (_placedDate == null || _amount == null || _years == null || _interestRate == null || _interestOutValue == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please fill in all fields')),
-        );
-        return;
-      }
-      if (_years! <= 0 || _interestOutValue! <= 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Years and Interest Out must be greater than 0')),
-        );
-        return;
-      }
-      _interestBreakdown.clear();
-      _totalInterestAmount = 0.0;
-
-      int totalMonths = _years! * 12;
-      int period = _interestOutPeriod == 'months' ? _interestOutValue! : _interestOutValue! * 12;
-      int numPayouts = (totalMonths / period).floor();
-      if (numPayouts < 1) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Interest Out period is too large for the selected years')),
-        );
-        setState(() {});
-        return;
-      }
-      DateTime payoutDate = _placedDate!;
-
-      for (int i = 1; i <= numPayouts; i++) {
-        int addMonths = period * i;
-        DateTime nextDate = DateTime(payoutDate.year, payoutDate.month + addMonths, 1);
-        DateTime interestDate;
-        if (_placedDate!.day <= 15) {
-          interestDate = DateTime(nextDate.year, nextDate.month, 15);
-        } else {
-          interestDate = DateTime(nextDate.year, nextDate.month + 1, 0);
-        }
-        double interestAmount = (_amount! * (_interestRate! / 100) / 12) * period;
-        _interestBreakdown.add({
-          'date': interestDate,
-          'amount': interestAmount
-        });
-        _totalInterestAmount += interestAmount;
-      }
-      setState(() {});
+    final isValid = _formKey.currentState?.validate() ?? false;
+    if (!isValid || _placedDate == null) {
+      return;
     }
+
+    final input = InterestCalculationInput(
+      placedDate: _placedDate!,
+      amount: double.parse(_normalizeNumber(_amountController.text)),
+      years: int.parse(_normalizeNumber(_yearsController.text)),
+      interestRate: double.parse(_normalizeNumber(_interestRateController.text)),
+      interestOutValue: int.parse(
+        _normalizeNumber(_interestOutValueController.text),
+      ),
+      interestOutPeriod: _interestOutPeriod,
+    );
+
+    try {
+      final result = _service.calculate(input);
+      setState(() {
+        _calculationResult = result;
+      });
+    } on ArgumentError catch (error) {
+      setState(() {
+        _calculationResult = null;
+      });
+      _showMessage(error.message?.toString() ?? 'Unable to calculate interest');
+    }
+  }
+
+  Widget _buildSummaryTile(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required String value,
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colorScheme.primaryContainer.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            backgroundColor: colorScheme.primary.withValues(alpha: 0.12),
+            foregroundColor: colorScheme.primary,
+            child: Icon(icon),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: Theme.of(context).textTheme.labelMedium),
+                const SizedBox(height: 4),
+                Text(
+                  value,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPeriodFields(bool isCompact) {
+    final input = TextFormField(
+      controller: _interestOutValueController,
+      decoration: const InputDecoration(
+        labelText: 'Interest Out',
+        prefixIcon: Icon(Icons.numbers),
+      ),
+      keyboardType: TextInputType.number,
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+      ],
+      validator: (value) => _validatePositiveInt(
+        value,
+        'Please enter value',
+      ),
+    );
+    final dropdown = DropdownButtonFormField<InterestOutPeriod>(
+      initialValue: _interestOutPeriod,
+      items: InterestOutPeriod.values
+          .map(
+            (period) => DropdownMenuItem(
+              value: period,
+              child: Text(period.label),
+            ),
+          )
+          .toList(),
+      onChanged: (value) {
+        if (value == null) {
+          return;
+        }
+        setState(() {
+          _interestOutPeriod = value;
+        });
+      },
+      decoration: const InputDecoration(
+        labelText: 'Period',
+      ),
+    );
+
+    if (isCompact) {
+      return Column(
+        children: [
+          input,
+          const SizedBox(height: 16),
+          dropdown,
+        ],
+      );
+    }
+
+    return Row(
+      children: [
+        Expanded(flex: 2, child: input),
+        const SizedBox(width: 16),
+        Expanded(child: dropdown),
+      ],
+    );
+  }
+
+  Widget _buildActionButtons(BuildContext context, bool isCompact) {
+    final calculateButton = ElevatedButton.icon(
+      icon: const Icon(Icons.calculate),
+      label: const Text('Calculate Interest'),
+      onPressed: _calculateInterest,
+      style: ElevatedButton.styleFrom(elevation: 2),
+    );
+    final resetButton = ElevatedButton.icon(
+      icon: const Icon(Icons.refresh),
+      label: const Text('Reset'),
+      onPressed: _resetForm,
+      style: ElevatedButton.styleFrom(
+        elevation: 0,
+        backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
+        foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+      ),
+    );
+
+    if (isCompact) {
+      return Column(
+        children: [
+          SizedBox(width: double.infinity, child: calculateButton),
+          const SizedBox(height: 12),
+          SizedBox(width: double.infinity, child: resetButton),
+        ],
+      );
+    }
+
+    return Row(
+      children: [
+        Expanded(child: calculateButton),
+        const SizedBox(width: 12),
+        Expanded(child: resetButton),
+      ],
+    );
+  }
+
+  Widget _buildFormCard(BuildContext context, bool isCompact) {
+    return Card(
+      child: Padding(
+        padding: EdgeInsets.all(isCompact ? 18 : 24),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.primaryContainer.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Investment Details',
+                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Enter your deposit details to generate the payout schedule.',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              FormField<DateTime>(
+                validator: (value) {
+                  if (value == null) {
+                    return 'Please select a placed date';
+                  }
+                  return null;
+                },
+                builder: (field) {
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => _selectDate(field),
+                    child: InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: 'Placed Date',
+                        prefixIcon: const Icon(Icons.calendar_today),
+                        suffixIcon: const Icon(Icons.edit_calendar),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        errorText: field.errorText,
+                        helperText: 'Tap to choose the investment start date',
+                      ),
+                      child: Text(
+                        _placedDate == null
+                            ? 'Select Date'
+                            : DateFormat('dd/MM/yyyy').format(_placedDate!),
+                        style: Theme.of(context).textTheme.bodyLarge,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _amountController,
+                decoration: InputDecoration(
+                  labelText: 'Amount (MYR)',
+                  prefixIcon: const Icon(Icons.attach_money),
+                  suffixIcon: _amountController.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear),
+                          onPressed: () {
+                            _amountController.clear();
+                            setState(() {});
+                          },
+                        )
+                      : null,
+                ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(
+                    RegExp(r'[0-9.,]'),
+                  ),
+                ],
+                validator: _validatePositiveAmount,
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _yearsController,
+                decoration: const InputDecoration(
+                  labelText: 'Investment Years',
+                  prefixIcon: Icon(Icons.calendar_month),
+                ),
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                ],
+                validator: (value) => _validatePositiveInt(
+                  value,
+                  'Please enter number of years',
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _interestRateController,
+                decoration: const InputDecoration(
+                  labelText: 'Interest Rate (%)',
+                  prefixIcon: Icon(Icons.percent),
+                ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(
+                    RegExp(r'[0-9.,]'),
+                  ),
+                ],
+                validator: _validatePositiveRate,
+              ),
+              const SizedBox(height: 16),
+              _buildPeriodFields(isCompact),
+              const SizedBox(height: 24),
+              _buildActionButtons(context, isCompact),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPayoutList(BuildContext context) {
+    return Column(
+      children: _interestBreakdown
+          .map(
+            (breakdown) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      child: Text(
+                        DateFormat('dd').format(breakdown.date),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            DateFormat('dd MMM yyyy').format(breakdown.date),
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Scheduled payout',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      _myrFormat.format(breakdown.amount),
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      textAlign: TextAlign.right,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  Widget _buildPayoutTable(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: DataTable(
+        columnSpacing: 30,
+        headingRowColor: WidgetStateColor.resolveWith(
+          (states) => Theme.of(context).colorScheme.primaryContainer,
+        ),
+        columns: const [
+          DataColumn(label: Text('Payout Date')),
+          DataColumn(
+            label: Text('Interest Amount (MYR)'),
+            numeric: true,
+          ),
+        ],
+        rows: _interestBreakdown
+            .map(
+              (breakdown) => DataRow(
+                cells: [
+                  DataCell(
+                    Text(
+                      DateFormat('dd/MM/yyyy').format(breakdown.date),
+                    ),
+                  ),
+                  DataCell(
+                    Text(
+                      _myrFormat.format(breakdown.amount),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+            .toList(),
+      ),
+    );
+  }
+
+  Widget _buildResultsCard(BuildContext context, bool isCompact) {
+    final firstPayout = _interestBreakdown.isEmpty
+        ? '-'
+        : DateFormat('dd/MM/yyyy').format(_interestBreakdown.first.date);
+
+    return Card(
+      child: Padding(
+        padding: EdgeInsets.all(isCompact ? 18 : 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Interest Breakdown',
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Review your payout schedule and total projected interest.',
+              style: Theme.of(context).textTheme.bodyMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                SizedBox(
+                  width: isCompact ? double.infinity : 260,
+                  child: _buildSummaryTile(
+                    context,
+                    icon: Icons.receipt_long,
+                    label: 'Payouts',
+                    value: '${_interestBreakdown.length}',
+                  ),
+                ),
+                SizedBox(
+                  width: isCompact ? double.infinity : 260,
+                  child: _buildSummaryTile(
+                    context,
+                    icon: Icons.event_available,
+                    label: 'First payout',
+                    value: firstPayout,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            if (isCompact) _buildPayoutList(context) else _buildPayoutTable(context),
+            const SizedBox(height: 16),
+            Card(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'Total Interest Amount: ${_myrFormat.format(_totalInterestAmount)}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).colorScheme.onSecondaryContainer,
+                    fontSize: 16,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Interest Calculator',
-          style: TextStyle(fontWeight: FontWeight.w600),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.info_outline),
-            onPressed: () {
-              showAboutDialog(
-                context: context,
-                applicationName: 'Interest Calculator',
-                applicationVersion: '1.0.0',
-                children: [
-                  const Text('Calculate your investment interest with ease.'),
-                ],
-              );
-            },
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompact = constraints.maxWidth < 640;
+        final isWide = constraints.maxWidth >= 1080;
+        final maxContentWidth = isWide ? 1120.0 : 760.0;
+
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text(
+              'Interest Calculator',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.info_outline),
+                onPressed: () {
+                  showAboutDialog(
+                    context: context,
+                    applicationName: 'Interest Calculator',
+                    children: const [
+                      Text('Calculate your investment interest with ease.'),
+                    ],
+                  );
+                },
+              ),
+            ],
           ),
-        ],
-      ),
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: () async {
-            // Reset the form
-            _formKey.currentState?.reset();
-            setState(() {
-              _placedDate = null;
-              _interestBreakdown.clear();
-              _totalInterestAmount = 0.0;
-              _amountController.clear();
-            });
-          },
-          child: SingleChildScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Form(
-                      key: _formKey,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            'Investment Details',
-                            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
+          body: SafeArea(
+            child: RefreshIndicator(
+              onRefresh: () async => _resetForm(),
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.all(isCompact ? 16 : 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxContentWidth),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          padding: EdgeInsets.all(isCompact ? 18 : 24),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Theme.of(context).colorScheme.primaryContainer,
+                                Theme.of(context).colorScheme.secondaryContainer,
+                              ],
                             ),
-                            textAlign: TextAlign.center,
+                            borderRadius: BorderRadius.circular(24),
                           ),
-                          const SizedBox(height: 16),
-                          
-                          // Placed Date Input with Android-style date picker
-                          InkWell(
-                            onTap: () => _selectDate(context),
-                            child: InputDecorator(
-                              decoration: InputDecoration(
-                                labelText: 'Placed Date',
-                                prefixIcon: const Icon(Icons.calendar_today),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                              child: Text(
-                                _placedDate == null
-                                    ? 'Select Date'
-                                    : DateFormat('dd/MM/yyyy').format(_placedDate!),
-                                style: Theme.of(context).textTheme.bodyLarge,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Amount Input with clear button
-                          TextFormField(
-                            controller: _amountController,
-                            decoration: InputDecoration(
-                              labelText: 'Amount (MYR)',
-                              prefixIcon: const Icon(Icons.attach_money),
-                              suffixIcon: _amountController.text.isNotEmpty
-                                  ? IconButton(
-                                      icon: const Icon(Icons.clear),
-                                      onPressed: () {
-                                        _amountController.clear();
-                                        setState(() {});
-                                      },
-                                    )
-                                  : null,
-                            ),
-                            keyboardType: TextInputType.number,
-                            validator: (value) => value == null || value.isEmpty 
-                                ? 'Please enter an amount' 
-                                : null,
-                            onChanged: (_) => setState(() {}),
-                            onSaved: (value) {
-                              _amount = double.parse(_amountController.text.replaceAll(',', ''));
-                            },
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Years Input
-                          TextFormField(
-                            decoration: const InputDecoration(
-                              labelText: 'Investment Years',
-                              prefixIcon: Icon(Icons.calendar_month),
-                            ),
-                            keyboardType: TextInputType.number,
-                            validator: (value) => value == null || value.isEmpty 
-                                ? 'Please enter number of years' 
-                                : null,
-                            onSaved: (value) => _years = int.parse(value!),
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Interest Rate Input
-                          TextFormField(
-                            decoration: const InputDecoration(
-                              labelText: 'Interest Rate (%)',
-                              prefixIcon: Icon(Icons.percent),
-                            ),
-                            keyboardType: TextInputType.number,
-                            validator: (value) => value == null || value.isEmpty 
-                                ? 'Please enter interest rate' 
-                                : null,
-                            onSaved: (value) => _interestRate = double.parse(value!),
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Interest Out Row
-                          Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(
-                                flex: 2,
-                                child: TextFormField(
-                                  decoration: const InputDecoration(
-                                    labelText: 'Interest Out',
-                                    prefixIcon: Icon(Icons.numbers),
-                                  ),
-                                  keyboardType: TextInputType.number,
-                                  validator: (value) => value == null || value.isEmpty 
-                                      ? 'Please enter value' 
-                                      : null,
-                                  onSaved: (value) => _interestOutValue = int.parse(value!),
-                                ),
+                              Text(
+                                'Plan your payout schedule',
+                                style: Theme.of(context).textTheme.headlineSmall
+                                    ?.copyWith(fontWeight: FontWeight.w700),
                               ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                flex: 1,
-                                child: DropdownButtonFormField<String>(
-                                  value: _interestOutPeriod,
-                                  items: ['months', 'years']
-                                      .map((period) => DropdownMenuItem(
-                                            value: period,
-                                            child: Text(period),
-                                          ))
-                                      .toList(),
-                                  onChanged: (value) => setState(() => _interestOutPeriod = value!),
-                                  decoration: const InputDecoration(
-                                    labelText: 'Period',
-                                  ),
-                                ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Use the form below to estimate each payout date and the total interest earned.',
+                                style: Theme.of(context).textTheme.bodyLarge,
                               ),
                             ],
                           ),
-                          const SizedBox(height: 24),
-
-                          // Calculate Button with Android-style elevation
-                          ElevatedButton.icon(
-                            icon: const Icon(Icons.calculate),
-                            label: const Text('Calculate Interest'),
-                            onPressed: _calculateInterest,
-                            style: ElevatedButton.styleFrom(
-                              elevation: 2,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          ElevatedButton.icon(
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('Reset'),
-                            onPressed: () {
-                              _formKey.currentState?.reset();
-                              setState(() {
-                                _placedDate = null;
-                                _interestBreakdown.clear();
-                                _totalInterestAmount = 0.0;
-                                _amountController.clear();
-                              });
-                            },
-                            style: ElevatedButton.styleFrom(
-                              elevation: 2,
-                              backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
-                              foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
-                            ),
-                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        if (isWide && _interestBreakdown.isNotEmpty)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                flex: 5,
+                                child: _buildFormCard(context, isCompact),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                flex: 4,
+                                child: _buildResultsCard(context, false),
+                              ),
+                            ],
+                          )
+                        else ...[
+                          _buildFormCard(context, isCompact),
+                          if (_interestBreakdown.isNotEmpty) ...[
+                            const SizedBox(height: 24),
+                            _buildResultsCard(context, isCompact),
+                          ],
                         ],
-                      ),
+                      ],
                     ),
                   ),
                 ),
-
-                // Results Section
-                if (_interestBreakdown.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            'Interest Breakdown',
-                            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 16),
-                          // Table section
-                          const SizedBox(height: 16),
-                          SizedBox(
-                            width: double.infinity,
-                            child: DataTable(
-                              columnSpacing: 30,
-                              headingRowColor: MaterialStateColor.resolveWith((states) => Theme.of(context).colorScheme.primaryContainer),
-                              columns: const [
-                                DataColumn(
-                                  label: Text('Payout Date'),
-                                  numeric: false,
-                                ),
-                                DataColumn(
-                                  label: Text('Interest Amount (MYR)'),
-                                  numeric: true,
-                                ),
-                              ],
-                              rows: _interestBreakdown.map((breakdown) => DataRow(
-                                cells: [
-                                  DataCell(Text(
-                                    DateFormat('dd/MM/yyyy').format(breakdown['date']),
-                                  )),
-                                  DataCell(Text(
-                                    _myrFormat.format(breakdown['amount']),
-                                    style: TextStyle(color: Theme.of(context).colorScheme.primary),
-                                  )),
-                                ],
-                              )).toList(),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          Card(
-                            color: Theme.of(context).colorScheme.secondaryContainer,
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Text(
-                                'Total Interest Amount: ${_myrFormat.format(_totalInterestAmount)}',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: Theme.of(context).colorScheme.onSecondaryContainer,
-                                  fontSize: 16,
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

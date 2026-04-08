@@ -1,16 +1,21 @@
-# interest_calculator
+# Interest Calculator
 
-A new Flutter project.
+A Flutter app for calculating scheduled investment interest payouts.
+
+## Features
+
+- Enter a placed date, amount, investment term, and interest rate
+- Choose whether payouts happen every few months or every few years
+- View each payout date with the calculated interest amount
+- See the total interest amount for the full schedule
 
 ## Getting Started
 
-This project is a starting point for a Flutter application.
+1. Install Flutter
+2. Run `flutter pub get`
+3. Run `flutter run`
 
-A few resources to get you started if this is your first Flutter project:
+## Quality Checks
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+- `flutter analyze`
+- `flutter test`
