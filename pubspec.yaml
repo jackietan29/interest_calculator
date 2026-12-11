@@ -19,7 +19,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 1.0.0+2
 
 environment:
-  sdk: ^3.9.2
+  sdk: ^3.14.0
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -30,9 +30,12 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  intl: ^0.20.2
-  cupertino_icons: ^1.0.9
 
+  # Material lives outside the SDK from Flutter 3.50 on; the in-framework
+  # package:flutter/material.dart is deprecated.
+  # https://docs.flutter.dev/release/breaking-changes/material-ui-and-cupertino-ui
+  material_ui: ^1.13.0
+  intl: ^0.20.3
 dev_dependencies:
   flutter_test:
     sdk: flutter
