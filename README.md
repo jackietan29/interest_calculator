@@ -58,6 +58,16 @@ ships (see `gradle_utils.dart` in `flutter_tools`):
 `android.newDsl=false`. These match the current Flutter template defaults, so
 leave them alone until Flutter's template changes them.
 
+The app module does not apply the Kotlin Gradle Plugin (KGP). As long as
+`android.builtInKotlin=false`, the Flutter Gradle Plugin applies
+`kotlin-android` to the app module itself, resolving it from the
+`org.jetbrains.kotlin.android` declaration in `android/settings.gradle.kts`,
+which is why that declaration stays. Applying `id("kotlin-android")` in
+`android/app/build.gradle.kts` makes the build warn that it "will cause build
+failures in future versions of Flutter", so leave it out, exactly as Flutter's
+template does. Switching to `android.builtInKotlin=true` would also drop the
+settings declaration, but the template has not made that move yet.
+
 Kotlin JVM target is set through the `kotlin { compilerOptions { } }` block.
 The older `kotlinOptions` block inside `android { }` is a hard error under
 AGP 9 / Kotlin 2.4, because it forces the build script onto the deprecated
@@ -68,11 +78,6 @@ AGP 9 / Kotlin 2.4, because it forces the build script onto the deprecated
 - A release build falls back to **debug signing** when `android/key.properties`
   is absent (see `android/app/build.gradle.kts`), which can quietly produce an
   unshippable APK. Consider failing the build instead.
-- The app still applies the **Kotlin Gradle Plugin** (`id("kotlin-android")`),
-  which the build warns "will cause build failures in future versions of
-  Flutter". Flutter's own template no longer applies it and relies on built-in
-  Kotlin instead. Migration guide:
-  https://docs.flutter.dev/release/breaking-changes/migrate-to-built-in-kotlin/for-app-developers
 - The term is entered in **whole years** while payouts are in months, so an
   18-month deposit cannot be expressed. Making the term months-based would also
   remove most uneven-term cases.
