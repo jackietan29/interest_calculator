@@ -1,56 +1,73 @@
 import '../models/interest_calculation.dart';
+import 'interest_rules.dart';
 
+/// Builds the payout schedule for a deposit.
+///
+/// Interest is **simple and non-compounding**: every whole payout period earns
+/// `amount x rate / 12 x periodInMonths`, and the principal is not modelled.
+///
+/// Money is computed in sen (1/100 MYR) as integers. Each payout is rounded
+/// once, and the total is the sum of those rounded payouts, so the schedule
+/// shown to the user always adds up to the total shown to the user.
 class InterestCalculatorService {
   const InterestCalculatorService();
 
   InterestCalculationResult calculate(InterestCalculationInput input) {
-    if (input.amount <= 0) {
-      throw ArgumentError('Amount must be greater than 0');
-    }
-    if (input.years <= 0) {
-      throw ArgumentError('Investment years must be greater than 0');
-    }
-    if (input.interestRate <= 0) {
-      throw ArgumentError('Interest rate must be greater than 0');
-    }
-    if (input.interestOutValue <= 0) {
-      throw ArgumentError('Interest out value must be greater than 0');
+    final error = InterestRules.validateInput(input);
+    if (error != null) {
+      throw error;
     }
 
-    final totalMonths = input.years * 12;
-    final periodInMonths = input.interestOutPeriod == InterestOutPeriod.months
-        ? input.interestOutValue
-        : input.interestOutValue * 12;
-    final payoutCount = totalMonths ~/ periodInMonths;
+    final periodInMonths = input.periodInMonths;
+    final payoutCount = input.termInMonths ~/ periodInMonths;
 
-    if (payoutCount < 1) {
-      throw ArgumentError(
-        'Interest out period is too large for the selected years',
-      );
-    }
+    // The term does not always divide into whole periods. Those leftover
+    // months earn nothing in this schedule; report them so the UI can say so
+    // instead of the interest quietly going missing.
+    final uncoveredMonths = input.termInMonths % periodInMonths;
+
+    final amountSen = (input.amount * 100).round();
+    // Full precision for the rate maths, rounded once at the end.
+    final interestSenPerPeriod =
+        (amountSen * (input.interestRate / 100) / 12 * periodInMonths).round();
 
     final payouts = <InterestPayout>[];
-    var totalInterest = 0.0;
+    var totalInterestSen = 0;
 
     for (var index = 1; index <= payoutCount; index++) {
-      final nextDate = DateTime(
-        input.placedDate.year,
-        input.placedDate.month + (periodInMonths * index),
-        1,
+      final payoutDate = _payoutDate(input.placedDate, periodInMonths * index);
+      payouts.add(
+        InterestPayout(date: payoutDate, amountSen: interestSenPerPeriod),
       );
-      final payoutDate = input.placedDate.day <= 15
-          ? DateTime(nextDate.year, nextDate.month, 15)
-          : DateTime(nextDate.year, nextDate.month + 1, 0);
-      final interestAmount =
-          (input.amount * (input.interestRate / 100) / 12) * periodInMonths;
-
-      payouts.add(InterestPayout(date: payoutDate, amount: interestAmount));
-      totalInterest += interestAmount;
+      totalInterestSen += interestSenPerPeriod;
     }
 
     return InterestCalculationResult(
       payouts: List.unmodifiable(payouts),
-      totalInterest: totalInterest,
+      totalInterestSen: totalInterestSen,
+      uncoveredMonths: uncoveredMonths,
     );
+  }
+
+  /// The payout date [monthsAfter] months past the deposit.
+  ///
+  /// Deposits made on or before the 15th pay on the 15th of the target month;
+  /// later deposits pay on its last day. Note that this makes the gap to the
+  /// first payout uneven (a deposit on the 1st waits 45 days for its first
+  /// month of interest) while every payout is the same amount.
+  DateTime _payoutDate(DateTime placedDate, int monthsAfter) {
+    // DateTime normalizes an out-of-range month, so month + n rolls the year.
+    final targetMonth = DateTime(
+      placedDate.year,
+      placedDate.month + monthsAfter,
+      1,
+    );
+
+    if (placedDate.day <= 15) {
+      return DateTime(targetMonth.year, targetMonth.month, 15);
+    }
+    // Day 0 of the next month is the last day of this one, which keeps
+    // month lengths and leap years correct.
+    return DateTime(targetMonth.year, targetMonth.month + 1, 0);
   }
 }

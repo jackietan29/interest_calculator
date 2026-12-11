@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../models/interest_calculation.dart';
 import '../services/interest_calculator_service.dart';
+import '../services/interest_rules.dart';
 
 class InterestCalculatorScreen extends StatefulWidget {
   const InterestCalculatorScreen({super.key});
@@ -42,59 +43,6 @@ class _InterestCalculatorScreenState extends State<InterestCalculatorScreen> {
     _interestRateController.dispose();
     _interestOutValueController.dispose();
     super.dispose();
-  }
-
-  String _normalizeNumber(String value) => value.replaceAll(',', '').trim();
-
-  String? _validatePositiveAmount(String? value) {
-    final normalized = _normalizeNumber(value ?? '');
-    final parsed = double.tryParse(normalized);
-
-    if (normalized.isEmpty) {
-      return 'Please enter an amount';
-    }
-    if (parsed == null) {
-      return 'Please enter a valid amount';
-    }
-    if (parsed <= 0) {
-      return 'Amount must be greater than 0';
-    }
-
-    return null;
-  }
-
-  String? _validatePositiveInt(String? value, String emptyMessage) {
-    final normalized = _normalizeNumber(value ?? '');
-    final parsed = int.tryParse(normalized);
-
-    if (normalized.isEmpty) {
-      return emptyMessage;
-    }
-    if (parsed == null) {
-      return 'Please enter a whole number';
-    }
-    if (parsed <= 0) {
-      return 'Value must be greater than 0';
-    }
-
-    return null;
-  }
-
-  String? _validatePositiveRate(String? value) {
-    final normalized = _normalizeNumber(value ?? '');
-    final parsed = double.tryParse(normalized);
-
-    if (normalized.isEmpty) {
-      return 'Please enter interest rate';
-    }
-    if (parsed == null) {
-      return 'Please enter a valid interest rate';
-    }
-    if (parsed <= 0) {
-      return 'Interest rate must be greater than 0';
-    }
-
-    return null;
   }
 
   void _showMessage(String message) {
@@ -141,14 +89,17 @@ class _InterestCalculatorScreenState extends State<InterestCalculatorScreen> {
       return;
     }
 
+    // The form validators above already rejected anything unparseable, so
+    // these cannot be null; parsing goes through InterestRules so the form and
+    // the calculation never disagree about what a number means.
     final input = InterestCalculationInput(
       placedDate: _placedDate!,
-      amount: double.parse(_normalizeNumber(_amountController.text)),
-      years: int.parse(_normalizeNumber(_yearsController.text)),
-      interestRate: double.parse(_normalizeNumber(_interestRateController.text)),
-      interestOutValue: int.parse(
-        _normalizeNumber(_interestOutValueController.text),
-      ),
+      amount: InterestRules.parseDecimal(_amountController.text)!,
+      years: InterestRules.parseWholeNumber(_yearsController.text)!,
+      interestRate: InterestRules.parseDecimal(_interestRateController.text)!,
+      interestOutValue: InterestRules.parseWholeNumber(
+        _interestOutValueController.text,
+      )!,
       interestOutPeriod: _interestOutPeriod,
     );
 
@@ -157,11 +108,11 @@ class _InterestCalculatorScreenState extends State<InterestCalculatorScreen> {
       setState(() {
         _calculationResult = result;
       });
-    } on ArgumentError catch (error) {
+    } on InterestInputException catch (error) {
       setState(() {
         _calculationResult = null;
       });
-      _showMessage(error.message?.toString() ?? 'Unable to calculate interest');
+      _showMessage(error.message);
     }
   }
 
@@ -218,10 +169,7 @@ class _InterestCalculatorScreenState extends State<InterestCalculatorScreen> {
       inputFormatters: [
         FilteringTextInputFormatter.digitsOnly,
       ],
-      validator: (value) => _validatePositiveInt(
-        value,
-        'Please enter value',
-      ),
+      validator: InterestRules.validateInterestOutValue,
     );
     final dropdown = DropdownButtonFormField<InterestOutPeriod>(
       initialValue: _interestOutPeriod,
@@ -393,7 +341,7 @@ class _InterestCalculatorScreenState extends State<InterestCalculatorScreen> {
                     RegExp(r'[0-9.,]'),
                   ),
                 ],
-                validator: _validatePositiveAmount,
+                validator: InterestRules.validateAmount,
                 onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 16),
@@ -407,10 +355,7 @@ class _InterestCalculatorScreenState extends State<InterestCalculatorScreen> {
                 inputFormatters: [
                   FilteringTextInputFormatter.digitsOnly,
                 ],
-                validator: (value) => _validatePositiveInt(
-                  value,
-                  'Please enter number of years',
-                ),
+                validator: InterestRules.validateYears,
               ),
               const SizedBox(height: 16),
               TextFormField(
@@ -427,7 +372,7 @@ class _InterestCalculatorScreenState extends State<InterestCalculatorScreen> {
                     RegExp(r'[0-9.,]'),
                   ),
                 ],
-                validator: _validatePositiveRate,
+                validator: InterestRules.validateRate,
               ),
               const SizedBox(height: 16),
               _buildPeriodFields(isCompact),
@@ -538,6 +483,7 @@ class _InterestCalculatorScreenState extends State<InterestCalculatorScreen> {
   }
 
   Widget _buildResultsCard(BuildContext context, bool isCompact) {
+    final result = _calculationResult;
     final firstPayout = _interestBreakdown.isEmpty
         ? '-'
         : DateFormat('dd/MM/yyyy').format(_interestBreakdown.first.date);
@@ -587,6 +533,39 @@ class _InterestCalculatorScreenState extends State<InterestCalculatorScreen> {
               ],
             ),
             const SizedBox(height: 20),
+            if (result != null && result.hasUncoveredMonths) ...[
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.tertiaryContainer.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.info_outline,
+                      color: Theme.of(context).colorScheme.onTertiaryContainer,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'The term does not divide evenly into payout periods. '
+                        'The last ${result.uncoveredMonths} '
+                        '${result.uncoveredMonths == 1 ? "month" : "months"} '
+                        'fall outside the schedule and earn no interest here.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color:
+                              Theme.of(context).colorScheme.onTertiaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
             if (isCompact) _buildPayoutList(context) else _buildPayoutTable(context),
             const SizedBox(height: 16),
             Card(

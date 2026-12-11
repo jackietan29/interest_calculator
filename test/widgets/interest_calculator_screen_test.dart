@@ -82,4 +82,69 @@ void main() {
     expect(find.text('Interest Breakdown'), findsOneWidget);
     expect(find.textContaining('Total Interest Amount:'), findsOneWidget);
   });
+
+  testWidgets('discloses months the schedule does not cover', (tester) async {
+    await pumpScreen(tester);
+
+    await tapVisibleText(tester, 'Select Date');
+    await tapVisibleText(tester, 'OK');
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), '12000'); // amount
+    await tester.enterText(fields.at(1), '1'); // years
+    await tester.enterText(fields.at(2), '12'); // rate
+    await tester.enterText(fields.at(3), '5'); // every 5 months
+    await tester.pump();
+
+    await tapVisibleText(tester, 'Calculate Interest');
+
+    expect(find.textContaining('fall outside the schedule'), findsOneWidget);
+    expect(find.textContaining('last 2 months'), findsOneWidget);
+  });
+
+  testWidgets('hides the notice when the term divides evenly', (tester) async {
+    await pumpScreen(tester);
+
+    await tapVisibleText(tester, 'Select Date');
+    await tapVisibleText(tester, 'OK');
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), '12000');
+    await tester.enterText(fields.at(1), '1');
+    await tester.enterText(fields.at(2), '12');
+    await tester.enterText(fields.at(3), '3'); // 12 / 3 = 4 payouts exactly
+    await tester.pump();
+
+    await tapVisibleText(tester, 'Calculate Interest');
+
+    expect(find.text('Interest Breakdown'), findsOneWidget);
+    expect(find.textContaining('fall outside the schedule'), findsNothing);
+  });
+
+  testWidgets('rejects a comma used as a decimal separator', (tester) async {
+    await pumpScreen(tester);
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), '1,5');
+    await tester.pump();
+
+    await tapVisibleText(tester, 'Calculate Interest');
+
+    expect(
+      find.text('Enter a valid amount, using . for decimals'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('rejects a term beyond the supported maximum', (tester) async {
+    await pumpScreen(tester);
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(1), '200000');
+    await tester.pump();
+
+    await tapVisibleText(tester, 'Calculate Interest');
+
+    expect(find.text('Years must be 100 or less'), findsOneWidget);
+  });
 }
